@@ -13,9 +13,9 @@ An n8n workflow that transforms Slack commands into AI-powered CRM operations an
 Drop unstructured text into Slack, get a structured CRM record:
 
 ```
-/add-contact Met Jane Chen at the defense conference, she's Director of BD 
-at Anduril, very interested in autonomous systems partnerships. 
-jane.chen@anduril.com - hot lead
+/add-contact Met Jane Doe at the defense conference, she's Director of BD 
+at Company X, very interested in autonomous systems partnerships. 
+jane.doe@companyx.com - hot lead
 ```
 
 The AI extracts: name, organization, role, email, category, and even infers a readiness score.
