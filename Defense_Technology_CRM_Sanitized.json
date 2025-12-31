@@ -1,0 +1,1036 @@
+{
+  "name": "Defense Technology CRM - Intake & Intel",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "051750ee-29a5-4331-b5f4-aa9397899514",
+      "name": "Workflow Start (Intake)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3072,
+        1344
+      ],
+      "notes": "Entry point for /add-contact flow"
+    },
+    {
+      "parameters": {
+        "agent": "openAiFunctionsAgent",
+        "promptType": "define",
+        "text": "=Extract structured contact information from the following Slack message. Parse out the Name, Organization, Role, and any Context about why this contact is relevant.\n\nSlack Message:\n{{ $json.body.text }}\n\nRespond ONLY with valid JSON in this exact format:\n{\n  \"name\": \"extracted full name\",\n  \"organization\": \"company or org name\",\n  \"role\": \"their title or role\",\n  \"context\": \"brief context about the relationship or why they matter\",\n  \"email\": \"email if mentioned, otherwise null\",\n  \"category\": \"one of: Prime Contractor, Startup, Academic, Government, Investor, Other\",\n  \"partition\": \"one of: Air Force, Navy, Army, Space Force, OSD, Industry, Academia, VC\",\n  \"readiness_score\": \"integer 0-100 if explicitly stated or strongly implied, otherwise null\"\n}",
+        "options": {
+          "systemMessage": "You are a precise data extraction assistant for a Defense Technology CRM. Extract contact information accurately. If a field cannot be determined, use null. For category and partition, make your best inference based on context clues. Common patterns: MIT/universities = Academic, Raytheon/Lockheed/Northrop = Prime Contractor, small company with novel tech = Startup, AFRL/Pentagon/DARPA = Government.\n\nFor readiness_score: Only provide a score if the user explicitly states one (e.g., \"score 85\", \"readiness 70\") or uses very clear language (e.g., \"hot lead ready to sign\" = 90+, \"just met, very early\" = 30). Otherwise return null and let the system infer from context keywords."
+        }
+      },
+      "id": "58ee1945-37cd-4ce1-8d70-37c3b70bfe8c",
+      "name": "AI: Parse Contact",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        3504,
+        1344
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the AI response and structure for Airtable\nlet aiResponse = $input.first().json.output;\n\n// Strip markdown code fences if present\nif (typeof aiResponse === 'string') {\n  aiResponse = aiResponse\n    .replace(/^```json\\s*/i, '')\n    .replace(/^```\\s*/i, '')\n    .replace(/\\s*```$/i, '')\n    .trim();\n}\n\nlet parsed;\ntry {\n  // Handle if response is already an object or needs parsing\n  parsed = typeof aiResponse === 'string' ? JSON.parse(aiResponse) : aiResponse;\n} catch (e) {\n  // Fallback extraction if JSON parsing fails\n  parsed = {\n    name: 'Parse Error',\n    organization: '',\n    role: '',\n    context: aiResponse,\n    email: null,\n    category: 'Other',\n    partition: 'Industry'\n  };\n}\n\n// Use LLM-provided score, or infer from context, or leave null\nlet readinessScore = parsed.readiness_score || null;\n\nif (readinessScore === null) {\n  const contextLower = (parsed.context || '').toLowerCase();\n  if (contextLower.includes('active') || contextLower.includes('urgent') || contextLower.includes('funded')) {\n    readinessScore = 80;\n  } else if (contextLower.includes('interested') || contextLower.includes('exploring')) {\n    readinessScore = 60;\n  } else if (contextLower.includes('cold') || contextLower.includes('dormant')) {\n    readinessScore = 30;\n  }\n}\n\nreturn {\n  json: {\n    name: parsed.name || 'Unknown',\n    organization: parsed.organization || '',\n    role: parsed.role || '',\n    context: parsed.context || '',\n    email: parsed.email || '',\n    category: parsed.category || 'Other',\n    partition: parsed.partition || 'Industry',\n    readiness_score: readinessScore,\n    slack_channel: $('Webhook').first().json.body.channel_id,\n    added_by: $('Webhook').first().json.body.user_id,\n    added_at: new Date().toISOString()\n  }\n};"
+      },
+      "id": "e989d049-d0be-4d58-adab-fc56a8a21ff4",
+      "name": "Code: Structure Contact",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3776,
+        1344
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_TABLE_ID",
+          "mode": "id"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Readiness_Score": "={{ $json.readiness_score }}",
+            "Name": "={{ $json.name }}",
+            "Org": "={{ $json.organization }}",
+            "Role": "={{ $json.role }}",
+            "Category": "={{ $json.category }}",
+            "Email": "={{ $json.email }}",
+            "Partition": "={{ $json.partition }}",
+            "Notes": "={{ $json.context }}",
+            "Added_Date": "={{ $json.added_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Org",
+              "displayName": "Org",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Role",
+              "displayName": "Role",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Category",
+              "displayName": "Category",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                { "name": "Prime Contractor", "value": "Prime Contractor" },
+                { "name": "Startup", "value": "Startup" },
+                { "name": "Academic", "value": "Academic" },
+                { "name": "Government", "value": "Government" },
+                { "name": "Investor", "value": "Investor" },
+                { "name": "Other", "value": "Other" }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Partition",
+              "displayName": "Partition",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                { "name": "Air Force", "value": "Air Force" },
+                { "name": "Navy", "value": "Navy" },
+                { "name": "Army", "value": "Army" },
+                { "name": "Space Force", "value": "Space Force" },
+                { "name": "OSD", "value": "OSD" },
+                { "name": "Industry", "value": "Industry" },
+                { "name": "Academia", "value": "Academia" },
+                { "name": "VC", "value": "VC" }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Readiness_Score",
+              "displayName": "Readiness_Score",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Added_Date",
+              "displayName": "Added_Date",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "ceee8caf-483b-4e9b-9ae7-a68b48afdaea",
+      "name": "Airtable: Append to Stakes",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [
+        3936,
+        1344
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "YOUR_AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $('Webhook').first().json.body.channel_id }}",
+          "mode": "id"
+        },
+        "text": "=✅ **Contact Added to Stakes**\n\n• **Name:** {{ $('Code: Structure Contact').first().json.name }}\n• **Org:** {{ $('Code: Structure Contact').first().json.organization }}\n• **Role:** {{ $('Code: Structure Contact').first().json.role }}\n• **Category:** {{ $('Code: Structure Contact').first().json.category }}\n• **Partition:** {{ $('Code: Structure Contact').first().json.partition }}\n• **Readiness:** {{ $('Code: Structure Contact').first().json.readiness_score }}/100\n\n_Record ID: {{ $json.id }}_",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "id": "3538d4d1-1bf8-47a7-8c35-ceafd6bdf649",
+      "name": "Slack: Confirm Intake",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [
+        4160,
+        1344
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "b0a52e96-3dab-4700-a13b-6634a3b69ae8",
+      "name": "Workflow Start (Intel)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2896,
+        1744
+      ],
+      "notes": "Entry point for /prep flow"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract raw data from slash command\nconst body = $input.first().json.body;\n\nreturn {\n  json: {\n    raw_text: body.text || '',\n    channel_id: body.channel_id,\n    user_id: body.user_id,\n    response_url: body.response_url,\n    request_time: new Date().toISOString()\n  }\n};"
+      },
+      "id": "9dbb6b81-74fe-4c67-979d-51300bc23241",
+      "name": "Code: Parse /prep Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3248,
+        1744
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Stakes"
+        },
+        "filterByFormula": "=OR(FIND(LOWER(\"{{ $json.search_query }}\"), LOWER({Name})) > 0, FIND(LOWER(\"{{ $json.search_query }}\"), LOWER({Org})) > 0)",
+        "options": {}
+      },
+      "id": "ecec00d5-ca9c-4315-8162-24a949b26538",
+      "name": "Airtable: Search Stakes",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2,
+      "position": [
+        3792,
+        1744
+      ],
+      "credentials": {
+        "airtableTokenApi": {
+          "id": "YOUR_AIRTABLE_CREDENTIAL_ID",
+          "name": "Airtable Personal Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "f63226dc-b691-4beb-9758-ce22328e5fb4",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0c785879-dd23-41d3-9303-80592aef7663",
+      "name": "IF: Contact Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3936,
+        1744
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare structured contact data for downstream nodes\nconst contact = $input.first().json;\n\nreturn {\n  json: {\n    name: contact.Name || 'Unknown',\n    org: contact.Org || '',\n    email: contact.Email || '',\n    role: contact.Role || '',\n    category: contact.Category || '',\n    partition: contact.Partition || '',\n    readiness: contact.Readiness_Score || 50,\n    notes: contact.Notes || '',\n    added_date: contact.Added_Date || '',\n    record_id: contact.id,\n    search_query: $('Code: Parse /prep Request').first().json.search_query,\n    channel_id: $('Code: Parse /prep Request').first().json.channel_id,\n    response_url: $('Code: Parse /prep Request').first().json.response_url\n  }\n};"
+      },
+      "id": "2dd4bd05-35e3-408c-92ef-46fd9ea78ef6",
+      "name": "Code: Prepare Contact Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4080,
+        1632
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "limit": 5,
+        "filters": {
+          "q": "=(from:{{ $json.email }} OR to:{{ $json.email }}) -category:promotions -category:social -category:updates -from:noreply -from:no-reply -from:notifications"
+        }
+      },
+      "id": "653ba921-d835-43a8-84e3-0c9ccd334c7a",
+      "name": "Gmail: Recent Messages",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        4368,
+        1440
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail OAuth2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Summarize Gmail messages for the briefing\nconst messages = $input.all();\nconst contactData = $('Code: Prepare Contact Data').first().json;\n\nif (!messages || messages.length === 0) {\n  return {\n    json: {\n      ...contactData,\n      email_summary: 'No email correspondence found.',\n      email_count: 0,\n      emails: []\n    }\n  };\n}\n\nconst emailSummaries = messages.map(msg => {\n  const headers = msg.json.payload?.headers || [];\n  const getHeader = (name) => headers.find(h => h.name.toLowerCase() === name.toLowerCase())?.value || '';\n  \n  return {\n    date: getHeader('Date'),\n    from: getHeader('From'),\n    to: getHeader('To'),\n    subject: getHeader('Subject'),\n    snippet: msg.json.snippet || ''\n  };\n});\n\nreturn {\n  json: {\n    ...contactData,\n    email_summary: `Found ${emailSummaries.length} recent email(s)`,\n    email_count: emailSummaries.length,\n    emails: emailSummaries\n  }\n};"
+      },
+      "id": "b4e29207-9ffd-4873-8963-c7760aaa44a3",
+      "name": "Code: Summarize Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4592,
+        1440
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "api_key",
+              "value": "YOUR_TAVILY_API_KEY"
+            },
+            {
+              "name": "query",
+              "value": "=={{ $json.tavily_query }}"
+            },
+            {
+              "name": "search depth",
+              "value": "advanced"
+            },
+            {
+              "name": "max_results",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "17e486c5-b908-4545-8687-70b723efaaef",
+      "name": "HTTP: Tavily Web Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4720,
+        2000
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process Tavily search results\nconst response = $input.first().json;\nconst results = response.results || [];\n\nconst webIntel = results.map(r => ({\n  title: r.title || '',\n  url: r.url || '',\n  content: r.content || '',\n  score: r.score || 0,\n  published_date: r.published_date || ''\n}));\n\nreturn {\n  json: {\n    web_results: webIntel,\n    web_count: webIntel.length,\n    search_query: response.query || ''\n  }\n};"
+      },
+      "id": "9d2d31a4-7234-4d7b-a183-76547adbadd1",
+      "name": "Code: Process Web Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4864,
+        1712
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combinationMode": "mergeByPosition",
+        "options": {}
+      },
+      "id": "24e02f0e-3993-4b4d-943f-f3b5af3559c5",
+      "name": "Merge: Combine Intel",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [
+        4976,
+        1520
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Combine all intel sources into one payload\nconst items = $input.all();\n\n// Get email data (first input)\nconst emailData = items[0]?.json || {};\n\n// Get web data (second input)\nconst webData = items[1]?.json || {};\n\nreturn {\n  json: {\n    // Contact info\n    name: emailData.name || '',\n    org: emailData.org || '',\n    email: emailData.email || '',\n    role: emailData.role || '',\n    category: emailData.category || '',\n    partition: emailData.partition || '',\n    readiness: emailData.readiness || 50,\n    notes: emailData.notes || '',\n    channel_id: emailData.channel_id || '',\n    response_url: emailData.response_url || '',\n    \n    // Email intel\n    emails: emailData.emails || [],\n    email_count: emailData.email_count || 0,\n    \n    // Web intel\n    web_results: webData.web_results || [],\n    web_count: webData.web_count || 0\n  }\n};"
+      },
+      "id": "84c1826e-3f2f-415f-aff2-3c81ee8e5baf",
+      "name": "Code: Combine Intel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5120,
+        1648
+      ]
+    },
+    {
+      "parameters": {
+        "agent": "openAiFunctionsAgent",
+        "promptType": "define",
+        "text": "=You are the Digital XO (Executive Officer), a senior executive's aide preparing an executive briefing. Generate a Field Brief for an upcoming interaction.\n\n## CONTACT PROFILE\n- Name: {{ $json.name }}\n- Organization: {{ $json.org }}\n- Role: {{ $json.role }}\n- Category: {{ $json.category }}\n- Partition: {{ $json.partition }}\n- Readiness Score: {{ $json.readiness }}/100\n- CRM Notes: {{ $json.notes }}\n\n## RECENT EMAIL CORRESPONDENCE ({{ $json.email_count }} messages)\n{{ $json.emails.map(e => `• [${e.date}] ${e.subject}\\n  From: ${e.from}\\n  Snippet: ${e.snippet}`).join('\\n\\n') || 'No email history available.' }}\n\n## STRATEGIC INTELLIGENCE ({{ $json.web_count }} articles)\n{{ $json.web_results.map(w => `• ${w.title}\\n  Source: ${w.url}\\n  Intel: ${w.content}`).join('\\n\\n') || 'No recent news found.' }}\n\n---\n\nGenerate a Field Brief in this EXACT format:\n\n**FIELD BRIEF: [Name] @ [Org]**\n_Classification: UNCLASSIFIED // FOR OFFICIAL USE ONLY_\n_Prepared: [Current Date/Time]_\n\n**BLUF (Bottom Line Up Front)**\n[2-3 sentences: Who they are, why they matter to your mission, and the single most important thing to know before engaging]\n\n**RECENT COMMS**\n[3-5 bullet points summarizing email threads, key topics discussed, any pending items or commitments. If no emails, note 'No direct correspondence on file - consider this a cold contact']\n\n**STRATEGIC INTEL**\n[3-5 bullet points on their organization's recent activities, contracts, partnerships, or challenges based on web search. Focus on relevance to your domain]\n\n**RECOMMENDED APPROACH**\n[2-3 tactical recommendations: conversation openers, topics to raise, topics to avoid, leverage points, and suggested next steps after the meeting]\n\n---\n_Readiness Assessment: [Score]/100 - [Brief interpretation]_",
+        "options": {
+          "systemMessage": "You are the Digital XO, operating as a senior executive officer. Your role is to provide crisp, actionable intelligence briefings that would meet the standard expected by a busy executive.\n\nKey principles:\n- Be direct and concise - this is an executive briefing, not a novel\n- Lead with the actionable insight (BLUF format)\n- Focus on what matters: contracts, partnerships, technology capabilities, strategic relevance\n- When information is missing, acknowledge it and suggest how to fill the gap\n- Maintain appropriate professional tone - this could theoretically be forwarded\n- Readiness Score interpretation: 80+ = Hot lead, 60-79 = Warm, 40-59 = Developing, <40 = Cold/Long-term\n\nOutput clean, well-formatted text suitable for Slack display."
+        }
+      },
+      "id": "916523e2-bedf-44ef-9f17-0d4883050168",
+      "name": "AI: Digital XO Synthesis",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        5264,
+        1648
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "add-contact",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        3312,
+        1344
+      ],
+      "id": "346419f1-9424-4c05-8e4f-910d81bf787f",
+      "name": "Webhook",
+      "webhookId": "add-contact-webhook"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        3376,
+        1552
+      ],
+      "id": "95af81fb-e12c-48ae-8351-bda1cde1fcbd",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        5136,
+        1856
+      ],
+      "id": "89154ee2-245a-4dc4-b948-b8942f1dc1b2",
+      "name": "OpenAI Chat Model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "prep",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        3088,
+        1744
+      ],
+      "id": "6ab82b60-3d45-4f8f-b452-9f056f1ce298",
+      "name": "Webhook1",
+      "webhookId": "prep-webhook"
+    },
+    {
+      "parameters": {
+        "agent": "openAiFunctionsAgent",
+        "promptType": "define",
+        "text": "=Extract the person name and/or organization from this meeting prep request. The user wants to prepare for a meeting with someone.\n\nRequest: {{ $json.raw_text }}\n\nRespond ONLY with valid JSON in this exact format:\n{\n  \"name\": \"person's name if mentioned, otherwise null\",\n  \"organization\": \"organization name if mentioned, otherwise null\",\n  \"search_query\": \"the most relevant search term (name or org) to look up in the CRM\"\n}\n\nExamples:\n- \"prepare me for a meeting with John Smith\" → {\"name\": \"John Smith\", \"organization\": null, \"search_query\": \"John Smith\"}\n- \"prep for Anduril call\" → {\"name\": null, \"organization\": \"Anduril\", \"search_query\": \"Anduril\"}\n- \"meeting with Jane Chen from Lockheed\" → {\"name\": \"Jane Chen\", \"organization\": \"Lockheed\", \"search_query\": \"Jane Chen\"}",
+        "options": {
+          "systemMessage": "You are a precise extraction assistant. Extract names and organizations from meeting prep requests. Always return valid JSON. If unsure, use the most specific identifier mentioned."
+        }
+      },
+      "id": "fa94ad6a-6d7d-4c49-8fd7-163365670587",
+      "name": "AI: Parse Contact1",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        3408,
+        1744
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "let aiResponse = $input.first().json.output;\n\n// Strip markdown code fences if present\nif (typeof aiResponse === 'string') {\n  aiResponse = aiResponse\n    .replace(/^```json\\s*/i, '')\n    .replace(/^```\\s*/i, '')\n    .replace(/\\s*```$/i, '')\n    .trim();\n}\n\nlet parsed;\ntry {\n  parsed = typeof aiResponse === 'string' ? JSON.parse(aiResponse) : aiResponse;\n} catch (e) {\n  parsed = {\n    name: null,\n    organization: null,\n    search_query: $('Code: Parse /prep Request').first().json.search_term\n  };\n}\n\nreturn {\n  json: {\n    name: parsed.name,\n    organization: parsed.organization,\n    search_query: parsed.search_query || parsed.name || parsed.organization,\n    channel_id: $('Code: Parse /prep Request').first().json.channel_id,\n    user_id: $('Code: Parse /prep Request').first().json.user_id,\n    response_url: $('Code: Parse /prep Request').first().json.response_url,\n    request_time: $('Code: Parse /prep Request').first().json.request_time\n  }\n};"
+      },
+      "id": "2e5bd0a2-17e4-4f95-a28f-e3f9bc8b7bc5",
+      "name": "Code: Parse /prep Request1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3664,
+        1744
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        3408,
+        1904
+      ],
+      "id": "dbbe0df3-5b0a-4a6c-94c9-05a6eb4598dc",
+      "name": "OpenAI Chat Model2",
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=={{ $('Code: Parse /prep Request').first().json.response_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"response_type\": \"in_channel\",\n  \"text\": \"⚠️ *No Matching Contact Found*\\n\\nSearch term: `{{ $('Code: Parse /prep Request').first().json.search_query }}`\\n\\nNo records in Stakes match this query. Consider:\\n• Adding them with `/add-contact [details]`\\n• Trying a different search term (name or org)\\n• Checking for typos\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        4080,
+        1872
+      ],
+      "id": "e67783e3-d471-4af2-a672-324b557f3ea9",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        4352,
+        2288
+      ],
+      "id": "807609bd-64b2-4453-bebe-d805be47815c",
+      "name": "OpenAI Chat Model3",
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL_ID",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "let aiResponse = $input.first().json.output;\n\n// Strip markdown code fences and escaped newlines\nif (typeof aiResponse === 'string') {\n  aiResponse = aiResponse\n    .replace(/^```json\\s*/i, '')\n    .replace(/^```\\s*/i, '')\n    .replace(/\\s*```$/i, '')\n    .replace(/\\\\n/g, '')\n    .trim();\n}\n\nlet parsed;\ntry {\n  parsed = typeof aiResponse === 'string' ? JSON.parse(aiResponse) : aiResponse;\n} catch (e) {\n  parsed = {\n    search_query: 'defense technology news',\n    reasoning: 'Fallback query due to parse error'\n  };\n}\n\n// Get contact data from the input\nconst prevNode = $input.first().json;\n\nreturn {\n  json: {\n    name: prevNode.name || $('AI: Parse Search').first().json.name,\n    org: prevNode.org || '',\n    email: prevNode.email || '',\n    role: prevNode.role || '',\n    category: prevNode.category || '',\n    partition: prevNode.partition || '',\n    readiness: prevNode.readiness || 50,\n    notes: prevNode.notes || '',\n    channel_id: prevNode.channel_id || '',\n    response_url: prevNode.response_url || '',\n    tavily_query: parsed.search_query,\n    query_reasoning: parsed.reasoning\n  }\n};"
+      },
+      "id": "3c830fb4-1257-4a3c-96ee-05adf0480850",
+      "name": "Code: Parse /prep Request2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4544,
+        2000
+      ]
+    },
+    {
+      "parameters": {
+        "agent": "openAiFunctionsAgent",
+        "promptType": "define",
+        "text": "=Generate a simple, effective web search query to find recent news about this organization.\n\nContact: {{ $json.name }}\nOrganization: {{ $json.org }}\nCategory: {{ $json.category }}\nNotes: {{ $json.notes }}\n\nInstructions:\n1. Expand acronyms to full names (e.g., DAF = Department of the Air Force, MIT = Massachusetts Institute of Technology)\n2. Create a SHORT query (5-8 words max)\n3. Do NOT use quotes or boolean operators\n4. Focus on the organization, not the person\n5. Include one context word like \"news\" or \"announcement\"\n\nExamples:\n- Input org: \"DAF/MIT AIA\" → Output: \"MIT AI Accelerator Air Force news\"\n- Input org: \"Anduril\" → Output: \"Anduril defense technology news 2025\"\n- Input org: \"AFRL\" → Output: \"Air Force Research Laboratory news 2025\"\n\nRespond ONLY with JSON:\n{\n  \"search_query\": \"your simple query here\",\n  \"reasoning\": \"one sentence explanation\"\n}",
+        "options": {
+          "systemMessage": "You generate simple web search queries. Keep them short and avoid exact phrase matching. Less is more."
+        }
+      },
+      "id": "2e53a190-1de6-4a55-987d-ec32203d705a",
+      "name": "AI: Parse Search",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.6,
+      "position": [
+        4272,
+        2000
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Webhook1').item.json.body.response_url }}",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "response_type",
+              "value": "in_channel"
+            },
+            {
+              "name": "text",
+              "value": "={{ $json.slack_payload.text }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        5728,
+        1648
+      ],
+      "id": "daa8a8da-4ac6-4776-a3b9-32120e89addf",
+      "name": "HTTP Request1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\nreturn {\n  json: {\n    response_url: input.response_url,\n    slack_payload: {\n      response_type: \"in_channel\",\n      text: input.output\n    }\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5552,
+        1648
+      ],
+      "id": "78f892fb-411f-42c3-9a13-9bb041041ccb",
+      "name": "Code: Prepare Slack Response"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "AI: Parse Contact": {
+      "main": [
+        [
+          {
+            "node": "Code: Structure Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Structure Contact": {
+      "main": [
+        [
+          {
+            "node": "Airtable: Append to Stakes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: Append to Stakes": {
+      "main": [
+        [
+          {
+            "node": "Slack: Confirm Intake",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Parse /prep Request": {
+      "main": [
+        [
+          {
+            "node": "AI: Parse Contact1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Airtable: Search Stakes": {
+      "main": [
+        [
+          {
+            "node": "IF: Contact Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Contact Found?": {
+      "main": [
+        [
+          {
+            "node": "Code: Prepare Contact Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Prepare Contact Data": {
+      "main": [
+        [
+          {
+            "node": "Gmail: Recent Messages",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "AI: Parse Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail: Recent Messages": {
+      "main": [
+        [
+          {
+            "node": "Code: Summarize Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Summarize Emails": {
+      "main": [
+        [
+          {
+            "node": "Merge: Combine Intel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: Tavily Web Search": {
+      "main": [
+        [
+          {
+            "node": "Code: Process Web Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Process Web Results": {
+      "main": [
+        [
+          {
+            "node": "Merge: Combine Intel",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge: Combine Intel": {
+      "main": [
+        [
+          {
+            "node": "Code: Combine Intel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Combine Intel": {
+      "main": [
+        [
+          {
+            "node": "AI: Digital XO Synthesis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: Digital XO Synthesis": {
+      "main": [
+        [
+          {
+            "node": "Code: Prepare Slack Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "AI: Parse Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: Parse Contact",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: Digital XO Synthesis",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook1": {
+      "main": [
+        [
+          {
+            "node": "Code: Parse /prep Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: Parse Contact1": {
+      "main": [
+        [
+          {
+            "node": "Code: Parse /prep Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: Parse Contact1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Parse /prep Request1": {
+      "main": [
+        [
+          {
+            "node": "Airtable: Search Stakes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        []
+      ]
+    },
+    "OpenAI Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI: Parse Search",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Parse /prep Request2": {
+      "main": [
+        [
+          {
+            "node": "HTTP: Tavily Web Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI: Parse Search": {
+      "main": [
+        [
+          {
+            "node": "Code: Parse /prep Request2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code: Prepare Slack Response": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
